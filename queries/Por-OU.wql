@@ -1,0 +1,7 @@
+# Nome: OU - Financeiro
+# Descricao: Máquinas de uma OU do AD (inclui sub-OUs). Troque o caminho da OU.
+# Limiting: All Systems
+select SMS_R_SYSTEM.ResourceID,SMS_R_SYSTEM.ResourceType,SMS_R_SYSTEM.Name,
+SMS_R_SYSTEM.SMSUniqueIdentifier,SMS_R_SYSTEM.ResourceDomainORWorkgroup,
+SMS_R_SYSTEM.Client from SMS_R_System
+where SMS_R_System.SystemOUName = "DOMINIO.LOCAL/COMPUTADORES/FINANCEIRO"

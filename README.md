@@ -4,52 +4,88 @@ Scripts PowerShell para o Configuration Manager (SCCM / MECM).
 
 ## New-QueryCollection.ps1
 
-Cria uma Device Collection com uma regra de query WQL. O script tem três partes:
+Cria Device Collections com regra de query WQL a partir de uma **biblioteca de queries**.
+Você escolhe a query num menu, o script valida e mostra as máquinas, e só cria se você confirmar.
 
-| Função | O que faz |
-|---|---|
-| `Get-MinhaQuery` | Onde você cola qualquer WQL |
-| `Test-CMQuery` | Só valida a query e mostra quantos e quais dispositivos ela retorna |
-| `New-CMQueryCollection` | Cria a collection com refresh periódico e a regra de query |
+```
+sccm-scripts/
+├─ New-QueryCollection.ps1
+└─ queries/
+   ├─ Notebooks-Win11.wql
+   ├─ Por-OU.wql
+   └─ Sem-Client.wql
+```
 
-Por padrão o script **só valida** (`$SomenteValidar = $true`) e não cria nada.
+### 1. Configurar o site (uma vez)
+
+No topo do script, edite a função `Get-CMSiteConfig`:
+
+```powershell
+function Get-CMSiteConfig {
+    [pscustomobject]@{
+        SiteCode   = "ABC"
+        SiteServer = "sccm01.dominio.local"
+        LimitingPadrao = "All Systems"
+        RefreshDiasPadrao = 1
+    }
+}
+```
+
+### 2. Usar
+
+Abra o script no PowerShell ISE e aperte **F5** (ou rode `.\New-QueryCollection.ps1`).
+
+```
+Queries disponíveis:
+   1) Notebooks-Win11 - Notebooks (prefixo NB-) com Windows 11 e client ativo
+   2) Por-OU - Máquinas de uma OU do AD (inclui sub-OUs)
+   3) Sem-Client - Máquinas descobertas que não têm o client instalado
+   Q) Sair
+
+Escolha: 1
+VÁLIDA: retorna 42 dispositivo(s).
+...
+Criar collection com essa query? (S/N): s
+Nome da collection [NB - Windows 11]:
+Limiting collection [All Systems]:
+Collection 'NB - Windows 11' criada (ID ABC00123).
+
+Usar outra query? (S/N):
+```
+
+Nos campos com `[valor]`, Enter aceita o padrão.
+
+Para pular o menu: `.\New-QueryCollection.ps1 -Query Notebooks-Win11`
+
+### 3. Adicionar uma query nova
+
+Crie um arquivo `.wql` na pasta `queries`. Não precisa editar o script.
+
+```
+# Nome: NB - Windows 11
+# Descricao: Notebooks com Windows 11
+# Limiting: All Systems
+# RefreshDias: 1
+select SMS_R_SYSTEM.ResourceID,SMS_R_SYSTEM.ResourceType,SMS_R_SYSTEM.Name,
+SMS_R_SYSTEM.SMSUniqueIdentifier,SMS_R_SYSTEM.ResourceDomainORWorkgroup,
+SMS_R_SYSTEM.Client from SMS_R_System
+where SMS_R_System.Name like "NB-%"
+```
+
+| Cabeçalho | Obrigatório | Uso |
+|---|---|---|
+| `# Nome:` | não | Nome sugerido da collection (padrão: nome do arquivo) |
+| `# Descricao:` | não | Texto mostrado no menu |
+| `# Limiting:` | não | Limiting collection (padrão: `LimitingPadrao`) |
+| `# RefreshDias:` | não | Intervalo de refresh (padrão: `RefreshDiasPadrao`) |
+
+Dica: monte a query no Query Designer do console e use **Show Query Language** para copiar a WQL.
+Salve os `.wql` em **UTF-8** para os acentos aparecerem certo.
 
 ### Requisitos
 
 - Console do SCCM instalado (módulo `ConfigurationManager`)
-- Ter conectado no site pelo console ao menos uma vez (cria o drive `ABC:`)
 - Permissão no RBAC do SCCM para criar collections
-
-### Uso no PowerShell ISE
-
-1. Abra o `New-QueryCollection.ps1` no ISE.
-2. Ajuste `$SiteCode` no bloco `param` e cole sua WQL em `Get-MinhaQuery`.
-   Dica: monte a query no Query Designer do console e use **Show Query Language**.
-3. Aperte **F5** e confira o resultado da validação.
-4. Quando a lista estiver certa, troque `$SomenteValidar` para `$false` e aperte **F5** de novo.
-
-Se a política de execução bloquear o script:
-
-```powershell
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-```
-
-### Uso pela linha de comando
-
-```powershell
-# Só validar
-.\New-QueryCollection.ps1 -SiteCode ABC
-
-# Criar
-.\New-QueryCollection.ps1 -SiteCode ABC -Nome "TESTE - Minha Query" -SomenteValidar $false
-```
-
-### Testar só a validação
-
-```powershell
-. .\New-QueryCollection.ps1          # carrega as funções (e já roda uma validação)
-Test-CMQuery -Query (Get-MinhaQuery)
-Test-CMQuery -Query 'select ... from SMS_R_System where ...'
-```
+- Se a política de execução bloquear: `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`
 
 > A validação usa `Invoke-CMWmiQuery`. Se o seu console não tiver esse cmdlet, a validação vai acusar erro mesmo com a query correta.

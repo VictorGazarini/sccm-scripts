@@ -1,0 +1,10 @@
+# Nome: NB - Windows 11
+# Descricao: Notebooks (prefixo NB-) com Windows 11 e client ativo
+# Limiting: All Systems
+# RefreshDias: 1
+select SMS_R_SYSTEM.ResourceID,SMS_R_SYSTEM.ResourceType,SMS_R_SYSTEM.Name,
+SMS_R_SYSTEM.SMSUniqueIdentifier,SMS_R_SYSTEM.ResourceDomainORWorkgroup,
+SMS_R_SYSTEM.Client from SMS_R_System
+where SMS_R_System.Name like "NB-%"
+and SMS_R_System.OperatingSystemNameandVersion like "%10.0.22%"
+and SMS_R_System.Client = 1
