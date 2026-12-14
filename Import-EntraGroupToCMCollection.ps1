@@ -124,13 +124,43 @@ function Get-GroupDeviceNames {
         Where-Object { $_ } | Sort-Object -Unique
 }
 
+function Get-CMSystemList {
+    param([Parameter(Mandatory)] $Config)
+
+    # 1a tentativa: WMI via DCOM (mesmo caminho do console, sem precisar de WinRM)
+    try {
+        $opt = New-CimSessionOption -Protocol Dcom
+        $sessao = New-CimSession -ComputerName $Config.SiteServer -SessionOption $opt
+        try {
+            Get-CimInstance -CimSession $sessao `
+                -Namespace "root\sms\site_$($Config.SiteCode)" `
+                -Query "SELECT ResourceId, Name, Obsolete FROM SMS_R_System" |
+                ForEach-Object { [pscustomobject]@{ Name = $_.Name; ResourceId = $_.ResourceId; Obsolete = $_.Obsolete } }
+        } finally {
+            Remove-CimSession $sessao
+        }
+        return
+    } catch {
+        Write-Host "WMI direto falhou ($($_.Exception.Message))." -ForegroundColor Yellow
+        Write-Host "Usando Get-CMDevice (mais lento, respeita o RBAC)..." -ForegroundColor Yellow
+    }
+
+    # 2a tentativa: cmdlet do console
+    $loc = Get-Location
+    Set-Location "$($Config.SiteCode):"
+    try {
+        Get-CMDevice -Fast |
+            ForEach-Object { [pscustomobject]@{ Name = $_.Name; ResourceId = $_.ResourceID; Obsolete = [int]$_.IsObsolete } }
+    } finally {
+        Set-Location $loc
+    }
+}
+
 function Resolve-CMResourceIds {
     param([Parameter(Mandatory)] $Config, [Parameter(Mandatory)] [string[]]$Nomes)
 
     Write-Host "Consultando o SCCM..." -ForegroundColor DarkGray
-    $res = Get-CimInstance -ComputerName $Config.SiteServer `
-        -Namespace "root\sms\site_$($Config.SiteCode)" `
-        -Query "SELECT ResourceId, Name, Obsolete FROM SMS_R_System"
+    $res = Get-CMSystemList -Config $Config
 
     $map = @{}
     foreach ($r in $res) {
