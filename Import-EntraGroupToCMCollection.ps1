@@ -119,38 +119,49 @@ function Select-EntraGroup {
 function Get-GroupDeviceNames {
     param([Parameter(Mandatory)] $Grupo)
     Write-Host "Lendo membros do grupo..." -ForegroundColor DarkGray
-    Get-MgGroupTransitiveMemberAsDevice -GroupId $Grupo.Id -All -Property "displayName" |
+    Get-MgGroupTransitiveMemberAsDevice -GroupId $Grupo.Id -All -PageSize 999 -Property "displayName" |
         ForEach-Object { "$($_.DisplayName)".Trim() } |
         Where-Object { $_ } | Sort-Object -Unique
 }
 
 function Get-CMSystemList {
     param([Parameter(Mandatory)] $Config)
+    $wql = "SELECT ResourceId, Name, Obsolete FROM SMS_R_System"
 
-    # 1a tentativa: WMI via DCOM (mesmo caminho do console, sem precisar de WinRM)
+    # 1a tentativa: WMI via DCOM direto no SMS Provider (só 3 colunas)
     try {
         $opt = New-CimSessionOption -Protocol Dcom
         $sessao = New-CimSession -ComputerName $Config.SiteServer -SessionOption $opt
         try {
-            Get-CimInstance -CimSession $sessao `
-                -Namespace "root\sms\site_$($Config.SiteCode)" `
-                -Query "SELECT ResourceId, Name, Obsolete FROM SMS_R_System" |
-                ForEach-Object { [pscustomobject]@{ Name = $_.Name; ResourceId = $_.ResourceId; Obsolete = $_.Obsolete } }
+            $dados = Get-CimInstance -CimSession $sessao -Namespace "root\sms\site_$($Config.SiteCode)" -Query $wql
         } finally {
             Remove-CimSession $sessao
         }
-        return
+        Write-Host "Fonte: WMI direto ($(@($dados).Count) registros)" -ForegroundColor DarkGray
+        return ,@(foreach ($d in $dados) { [pscustomobject]@{ Name = $d.Name; ResourceId = [int]$d.ResourceId; Obsolete = [int]$d.Obsolete } })
     } catch {
-        Write-Host "WMI direto falhou ($($_.Exception.Message))." -ForegroundColor Yellow
-        Write-Host "Usando Get-CMDevice (mais lento, respeita o RBAC)..." -ForegroundColor Yellow
+        Write-Host "WMI direto falhou: $($_.Exception.Message)" -ForegroundColor Yellow
     }
 
-    # 2a tentativa: cmdlet do console
     $loc = Get-Location
     Set-Location "$($Config.SiteCode):"
     try {
-        Get-CMDevice -Fast |
-            ForEach-Object { [pscustomobject]@{ Name = $_.Name; ResourceId = $_.ResourceID; Obsolete = [int]$_.IsObsolete } }
+        # 2a tentativa: mesma query pelo canal do console (só 3 colunas)
+        if (Get-Command Invoke-CMWmiQuery -ErrorAction SilentlyContinue) {
+            try {
+                $dados = Invoke-CMWmiQuery -Query $wql -Option Fast
+                Write-Host "Fonte: Invoke-CMWmiQuery ($(@($dados).Count) registros)" -ForegroundColor DarkGray
+                return ,@(foreach ($d in $dados) { [pscustomobject]@{ Name = $d.Name; ResourceId = [int]$d.ResourceId; Obsolete = [int]$d.Obsolete } })
+            } catch {
+                Write-Host "Invoke-CMWmiQuery falhou: $($_.Exception.Message)" -ForegroundColor Yellow
+            }
+        }
+
+        # 3a tentativa: Get-CMDevice (objeto completo, mais lento)
+        Write-Host "Usando Get-CMDevice (mais lento)..." -ForegroundColor Yellow
+        $dados = Get-CMDevice -Fast
+        Write-Host "Fonte: Get-CMDevice ($(@($dados).Count) registros)" -ForegroundColor DarkGray
+        return ,@(foreach ($d in $dados) { [pscustomobject]@{ Name = $d.Name; ResourceId = [int]$d.ResourceID; Obsolete = [int]$d.IsObsolete } })
     } finally {
         Set-Location $loc
     }
@@ -162,20 +173,26 @@ function Resolve-CMResourceIds {
     Write-Host "Consultando o SCCM..." -ForegroundColor DarkGray
     $res = Get-CMSystemList -Config $Config
 
-    $map = @{}
+    # Nome -> lista de ResourceIds (case-insensitive, igual ao Windows)
+    $map = New-Object 'System.Collections.Generic.Dictionary[string,System.Collections.Generic.List[int]]' ([StringComparer]::OrdinalIgnoreCase)
     foreach ($r in $res) {
         if ($r.Obsolete -eq 1 -or -not $r.Name) { continue }
-        if (-not $map.ContainsKey($r.Name)) { $map[$r.Name] = @() }
-        $map[$r.Name] += $r.ResourceId
+        $lista = $null
+        if (-not $map.TryGetValue($r.Name, [ref]$lista)) {
+            $lista = New-Object System.Collections.Generic.List[int]
+            $map[$r.Name] = $lista
+        }
+        $lista.Add($r.ResourceId)
     }
 
-    $ids = New-Object System.Collections.Generic.List[int]
+    $ids = New-Object System.Collections.Generic.HashSet[int]
     $naoEncontrados = New-Object System.Collections.Generic.List[string]
     foreach ($n in $Nomes) {
-        if ($map.ContainsKey($n)) { $map[$n] | ForEach-Object { $ids.Add($_) } }
+        $lista = $null
+        if ($map.TryGetValue($n, [ref]$lista)) { foreach ($id in $lista) { [void]$ids.Add($id) } }
         else { $naoEncontrados.Add($n) }
     }
-    [pscustomobject]@{ Ids = @($ids | Sort-Object -Unique); NaoEncontrados = @($naoEncontrados) }
+    [pscustomobject]@{ Ids = [int[]]@($ids); NaoEncontrados = $naoEncontrados.ToArray() }
 }
 
 # =====================================================================
@@ -215,9 +232,11 @@ function Sync-CMCollection {
         Write-Host "Collection '$Nome' já existe (ID $($col.CollectionID)): só adicionando os novos." -ForegroundColor Yellow
     }
 
-    $existentes = @(Get-CMDeviceCollectionDirectMembershipRule -CollectionId $col.CollectionID |
-        Select-Object -ExpandProperty ResourceId)
-    $novos = @($Ids | Where-Object { $existentes -notcontains $_ })
+    $existentes = New-Object System.Collections.Generic.HashSet[int]
+    foreach ($regra in @(Get-CMDeviceCollectionDirectMembershipRule -CollectionId $col.CollectionID)) {
+        [void]$existentes.Add([int]$regra.ResourceId)
+    }
+    $novos = [int[]]@(foreach ($id in $Ids) { if (-not $existentes.Contains($id)) { $id } })
     if (-not $novos) { Write-Host "Nenhum dispositivo novo para adicionar."; return }
 
     $lote = [int]$Config.TamanhoLote
