@@ -89,3 +89,25 @@ Salve os `.wql` em **UTF-8** para os acentos aparecerem certo.
 - Se a política de execução bloquear: `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`
 
 > A validação usa `Invoke-CMWmiQuery`. Se o seu console não tiver esse cmdlet, a validação vai acusar erro mesmo com a query correta.
+
+## Import-EntraGroupToCMCollection.ps1
+
+Cria (ou atualiza) uma Device Collection com os dispositivos de um **grupo do Entra ID**.
+Útil para rodar scripts/CMPivot do SCCM exatamente nas máquinas de um deploy do Intune.
+
+```powershell
+.\Import-EntraGroupToCMCollection.ps1 -GroupName "NOME-DO-GRUPO" -CollectionName "Intune - Deploy AppX" -SiteCode "ABC"
+```
+
+- Lê o grupo via Microsoft Graph, incluindo grupos aninhados
+- Casa os nomes com o SCCM numa única query e adiciona regras diretas em lotes
+- Rodar de novo adiciona só os dispositivos novos
+- Gera `C:\temp\NaoEncontrados_<collection>.csv` com o que está no grupo mas não no SCCM
+
+| Parâmetro | Padrão | Uso |
+|---|---|---|
+| `-LimitingCollectionName` | `All Workstations` | Use a collection do seu escopo |
+| `-BatchSize` | `500` | Regras diretas por lote |
+| `-ReportFolder` | `C:\temp` | Onde salvar o CSV de não encontrados |
+
+Requisitos: módulo `Microsoft.Graph` (v2+) com consentimento para `GroupMember.Read.All` e `Device.Read.All`, e o console do SCCM.
