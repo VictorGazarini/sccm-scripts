@@ -95,25 +95,63 @@ Salve os `.wql` em **UTF-8** para os acentos aparecerem certo.
 Cria (ou atualiza) uma Device Collection com os dispositivos de um **grupo do Entra ID**.
 Útil para rodar scripts/CMPivot do SCCM exatamente nas máquinas de um deploy do Intune.
 
-```powershell
-# Sem -GroupName: pede um trecho do nome e abre uma janela (Out-GridView) para escolher o grupo
-.\Import-EntraGroupToCMCollection.ps1 -CollectionName "Intune - Deploy AppX" -SiteCode "ABC" -FolderPath "Intune\Deploys"
+### 1. Configurar (uma vez)
 
-# Com o nome exato do grupo
-.\Import-EntraGroupToCMCollection.ps1 -GroupName "NOME-DO-GRUPO" -CollectionName "Intune - Deploy AppX" -SiteCode "ABC"
+No topo do script, edite `Get-CMSiteConfig`:
+
+```powershell
+function Get-CMSiteConfig {
+    [pscustomobject]@{
+        SiteCode       = "ABC"
+        SiteServer     = "sccm01.dominio.local"
+        LimitingPadrao = "All Workstations"   # use a collection do seu escopo
+        PastaPadrao    = "Intune"             # pasta em Device Collections ("" = raiz)
+        PastaRelatorio = "C:\temp"
+        TamanhoLote    = 500
+    }
+}
 ```
 
-- Lê o grupo via Microsoft Graph, incluindo grupos aninhados
-- Casa os nomes com o SCCM numa única query e adiciona regras diretas em lotes
-- Rodar de novo adiciona só os dispositivos novos
-- Gera `C:\temp\NaoEncontrados_<collection>.csv` com o que está no grupo mas não no SCCM
+### 2. Usar
 
-| Parâmetro | Padrão | Uso |
-|---|---|---|
-| `-GroupName` | (seleção) | Nome exato do grupo; sem ele, abre a janela de escolha |
-| `-FolderPath` | raiz | Pasta em Device Collections, ex.: `Intune\Deploys` (cria se não existir) |
-| `-LimitingCollectionName` | `All Workstations` | Use a collection do seu escopo |
-| `-BatchSize` | `500` | Regras diretas por lote |
-| `-ReportFolder` | `C:\temp` | Onde salvar o CSV de não encontrados |
+Abra no PowerShell ISE e aperte **F5** (ou rode `.\Import-EntraGroupToCMCollection.ps1`).
 
-Requisitos: módulo `Microsoft.Graph` (v2+) com consentimento para `GroupMember.Read.All` e `Device.Read.All`, e o console do SCCM.
+```
+Trecho do nome do grupo (Q = sair): win32
+
+Grupos encontrados:
+   1) GRP-Win32-AppX-Prod  (atribuído)
+   2) GRP-Win32-AppX-Teste  (dinâmico)
+   B) Buscar de novo
+
+Escolha: 1
+
+Grupo:                 GRP-Win32-AppX-Prod
+Dispositivos no grupo: 11000
+Encontrados no SCCM:   10750
+Não encontrados:       250
+
+Criar/atualizar collection com esses dispositivos? (S/N): s
+Nome da collection [GRP-Win32-AppX-Prod]:
+Limiting collection [All Workstations]:
+Pasta em Device Collections (- = raiz) [Intune]: Intune\Deploys
+
+Resumo:
+  Collection:   GRP-Win32-AppX-Prod
+  Limiting:     All Workstations
+  Pasta:        Device Collections\Intune\Deploys
+  Dispositivos: 10750
+Confirmar? (S/N): s
+```
+
+Nos campos com `[valor]`, Enter aceita o padrão.
+
+- Membros lidos de forma transitiva (inclui grupos aninhados, como o Intune)
+- Regras diretas adicionadas em lotes; se a collection já existe, adiciona só os novos
+- Pastas que não existem são criadas
+- Gera `NaoEncontrados_<collection>.csv` com o que está no grupo mas não no SCCM
+
+### Requisitos
+
+- Módulo `Microsoft.Graph` (v2+) com consentimento para `GroupMember.Read.All` e `Device.Read.All`
+- Console do SCCM e permissão no RBAC para criar collections
