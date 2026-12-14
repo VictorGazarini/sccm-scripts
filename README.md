@@ -96,6 +96,10 @@ Cria (ou atualiza) uma Device Collection com os dispositivos de um **grupo do En
 Útil para rodar scripts/CMPivot do SCCM exatamente nas máquinas de um deploy do Intune.
 
 ```powershell
+# Sem -GroupName: pede um trecho do nome e abre uma janela (Out-GridView) para escolher o grupo
+.\Import-EntraGroupToCMCollection.ps1 -CollectionName "Intune - Deploy AppX" -SiteCode "ABC" -FolderPath "Intune\Deploys"
+
+# Com o nome exato do grupo
 .\Import-EntraGroupToCMCollection.ps1 -GroupName "NOME-DO-GRUPO" -CollectionName "Intune - Deploy AppX" -SiteCode "ABC"
 ```
 
@@ -106,6 +110,8 @@ Cria (ou atualiza) uma Device Collection com os dispositivos de um **grupo do En
 
 | Parâmetro | Padrão | Uso |
 |---|---|---|
+| `-GroupName` | (seleção) | Nome exato do grupo; sem ele, abre a janela de escolha |
+| `-FolderPath` | raiz | Pasta em Device Collections, ex.: `Intune\Deploys` (cria se não existir) |
 | `-LimitingCollectionName` | `All Workstations` | Use a collection do seu escopo |
 | `-BatchSize` | `500` | Regras diretas por lote |
 | `-ReportFolder` | `C:\temp` | Onde salvar o CSV de não encontrados |

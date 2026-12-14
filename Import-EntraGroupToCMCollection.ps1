@@ -11,7 +11,12 @@
   4. Gera um CSV com os nomes do grupo que não foram encontrados no SCCM.
 
 .EXAMPLE
-  .\Import-EntraGroupToCMCollection.ps1 -GroupName "NOME-DO-GRUPO" -CollectionName "Intune - Deploy AppX" -SiteCode "ABC"
+  .\Import-EntraGroupToCMCollection.ps1 -CollectionName "Intune - Deploy AppX" -SiteCode "ABC"
+  # sem -GroupName: pede um trecho do nome e abre uma janela para escolher o grupo
+
+.EXAMPLE
+  .\Import-EntraGroupToCMCollection.ps1 -GroupName "NOME-DO-GRUPO" -CollectionName "Intune - Deploy AppX" -SiteCode "ABC" -FolderPath "Intune\Deploys"
+  # nome exato do grupo e collection criada em Device Collections\Intune\Deploys
 
 .NOTES
   Requisitos: módulo Microsoft.Graph (Get-MgGroupTransitiveMemberAsDevice, v2+),
@@ -20,10 +25,11 @@
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][string]$GroupName,
+    [string]$GroupName,                                   # opcional: sem ele, abre a selecao
     [Parameter(Mandatory)][string]$CollectionName,
     [Parameter(Mandatory)][string]$SiteCode,
     [string]$LimitingCollectionName = "All Workstations",
+    [string]$FolderPath,                                  # ex.: "Intune\Deploys" (vazio = raiz)
     [string]$ProviderMachine = $env:COMPUTERNAME,
     [int]$BatchSize = 500,
     [string]$ReportFolder = "C:\temp"
@@ -32,9 +38,23 @@ param(
 # 1. Membros do grupo via Graph (transitivo = inclui aninhados)
 Connect-MgGraph -Scopes "GroupMember.Read.All","Device.Read.All" -NoWelcome
 
-$group = Get-MgGroup -Filter "displayName eq '$GroupName'" -ConsistencyLevel eventual
-if (-not $group) { throw "Grupo '$GroupName' nao encontrado." }
-if (@($group).Count -gt 1) { throw "Mais de um grupo com esse nome. Ajuste o nome." }
+if ($GroupName) {
+    $group = Get-MgGroup -Filter "displayName eq '$GroupName'" -ConsistencyLevel eventual
+    if (-not $group) { throw "Grupo '$GroupName' nao encontrado." }
+    if (@($group).Count -gt 1) { throw "Mais de um grupo com esse nome. Ajuste o nome." }
+} else {
+    $termo = Read-Host "Trecho do nome do grupo"
+    $grupos = Get-MgGroup -Search "`"displayName:$termo`"" -ConsistencyLevel eventual -All `
+        -Property "id,displayName,description,membershipRule" |
+        Sort-Object DisplayName
+    if (-not $grupos) { throw "Nenhum grupo encontrado com '$termo'." }
+    $group = $grupos |
+        Select-Object DisplayName, Description,
+            @{ n = "Tipo"; e = { if ($_.MembershipRule) { "Dinamico" } else { "Atribuido" } } }, Id |
+        Out-GridView -Title "Escolha o grupo e clique OK" -OutputMode Single
+    if (-not $group) { throw "Nenhum grupo selecionado." }
+}
+Write-Output "Grupo: $($group.DisplayName)"
 
 $members = Get-MgGroupTransitiveMemberAsDevice -GroupId $group.Id -All -Property "displayName"
 $names = $members | ForEach-Object { "$($_.DisplayName)".Trim() } |
@@ -67,6 +87,20 @@ try {
         $col = New-CMDeviceCollection -Name $CollectionName `
             -LimitingCollectionName $LimitingCollectionName -RefreshType Manual
         Write-Output "Collection criada: $($col.CollectionID)"
+
+        # Move para a pasta (cria as subpastas que faltarem)
+        if ($FolderPath) {
+            $atual = "$($SiteCode):\DeviceCollection"
+            foreach ($parte in ($FolderPath.Trim('\') -split '\\')) {
+                if (-not (Test-Path "$atual\$parte")) {
+                    New-Item -Path $atual -Name $parte -ItemType Folder | Out-Null
+                    Write-Output "Pasta criada: $atual\$parte"
+                }
+                $atual = "$atual\$parte"
+            }
+            Move-CMObject -FolderPath $atual -InputObject $col
+            Write-Output "Collection movida para: $atual"
+        }
     }
 
     # 4. Ignora quem ja e regra direta
