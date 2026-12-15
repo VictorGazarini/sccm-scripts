@@ -155,3 +155,50 @@ Nos campos com `[valor]`, Enter aceita o padrão.
 
 - Módulo `Microsoft.Graph` (v2+) com consentimento para `GroupMember.Read.All` e `Device.Read.All`
 - Console do SCCM e permissão no RBAC para criar collections
+
+## New-LocalAdminUser.ps1
+
+Cria um **usuário local** e o coloca no grupo de administradores da máquina.
+
+### 1. Declarar o nome e a senha
+
+No topo do script, edite a função `Get-AdminLocalConfig`:
+
+```powershell
+function Get-AdminLocalConfig {
+    [pscustomobject]@{
+        Usuario          = 'suporte.local'
+        Senha            = 'SuaSenhaAqui'
+        NomeCompleto     = 'Administrador local'
+        Descricao        = 'Conta de administrador local (TI)'
+        SenhaNuncaExpira = $true
+    }
+}
+```
+
+> Preencha a senha só na cópia que você vai usar. **Não faça commit do arquivo com a senha.**
+
+### 2. Usar
+
+Como administrador:
+
+```powershell
+.\New-LocalAdminUser.ps1
+.\New-LocalAdminUser.ps1 -Usuario 'suporte.local' -Senha 'SuaSenhaAqui'   # sem editar o arquivo
+.\New-LocalAdminUser.ps1 -AtualizarSenha                                  # troca a senha se o usuário já existir
+```
+
+Em um pacote do SCCM (roda como SYSTEM):
+
+```
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File New-LocalAdminUser.ps1
+```
+
+- Se o usuário já existir, a senha é mantida e o script só garante o acesso de administrador.
+- O grupo é localizado pelo SID, então funciona com Windows em português ou inglês.
+- Retorna `0` em sucesso e `1` em erro.
+
+### Segurança
+
+A senha fica em texto puro no script e no conteúdo distribuído pelo SCCM, igual em todas as máquinas.
+Para uso permanente, prefira o **Windows LAPS**, que gera uma senha diferente por máquina.
