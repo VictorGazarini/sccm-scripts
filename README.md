@@ -188,7 +188,7 @@ Como administrador:
 .\New-LocalAdminUser.ps1 -AtualizarSenha                                  # troca a senha se o usuário já existir
 ```
 
-Em um pacote do SCCM (roda como SYSTEM):
+Em um pacote do SCCM (roda como SYSTEM; para o Intune, veja a seção 3):
 
 ```
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File New-LocalAdminUser.ps1
@@ -197,8 +197,39 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File New-LocalAdminUser.ps1
 - Se o usuário já existir, a senha é mantida e o script só garante o acesso de administrador.
 - O grupo é localizado pelo SID, então funciona com Windows em português ou inglês.
 - Retorna `0` em sucesso e `1` em erro.
+- Log: `New-LocalAdminUser.log` em `C:\ProgramData\Microsoft\IntuneManagementExtension\Logs`
+  (ou em `C:\Windows\Temp` se a máquina não tiver o agente do Intune).
+
+### 3. App Win32 no Intune
+
+1. Copie **só** o `New-LocalAdminUser.ps1` para uma pasta vazia e preencha o nome e a senha nessa cópia.
+2. Gere o `.intunewin`, com a saída em outra pasta:
+
+```
+IntuneWinAppUtil.exe -c C:\Pacote\origem -s New-LocalAdminUser.ps1 -o C:\Pacote\saida -q
+```
+
+3. Preencha o mesmo nome em `$Usuario`, no `Detect-LocalAdminUser.ps1`.
+4. Crie o app no Intune:
+
+| Campo | Valor |
+|---|---|
+| Install command | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File New-LocalAdminUser.ps1` |
+| Uninstall command | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File New-LocalAdminUser.ps1 -Desinstalar` |
+| Install behavior | System |
+| Device restart behavior | No specific action |
+| Detection rules | Use a custom detection script: `Detect-LocalAdminUser.ps1` |
+| Run script as 32-bit process on 64-bit clients | No |
+| Enforce script signature check | No |
+
+Não use `-Senha` no install command: o comando fica visível no portal e nos logs do agente.
+
+A desinstalação só remove a conta se a descrição dela for igual à `Descricao` do script,
+para não apagar um usuário que já existia. A pasta de perfil em `C:\Users` não é apagada.
+
+A detecção não confere a senha: mudar a senha no pacote não atualiza quem já tem o app instalado.
 
 ### Segurança
 
-A senha fica em texto puro no script e no conteúdo distribuído pelo SCCM, igual em todas as máquinas.
+A senha fica em texto puro no script e no conteúdo distribuído pelo SCCM ou Intune, igual em todas as máquinas.
 Para uso permanente, prefira o **Windows LAPS**, que gera uma senha diferente por máquina.

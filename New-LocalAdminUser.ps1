@@ -6,12 +6,15 @@
 
 .DESCRIPTION
   1. Declare o nome e a senha em Get-AdminLocalConfig (ou passe por parâmetro).
-  2. Rode como administrador, ou distribua pelo SCCM (roda como SYSTEM).
+  2. Rode como administrador, ou distribua como app Win32 do Intune ou pacote do
+     SCCM (nos dois casos roda como SYSTEM).
 
   Pode rodar mais de uma vez: se o usuário já existir, só garante que ele está no
   grupo de administradores. A senha dele só é trocada com -AtualizarSenha.
 
   Código de saída: 0 = sucesso, 1 = erro.
+  Log: New-LocalAdminUser.log, na pasta de logs do Intune (ou em C:\Windows\Temp
+  se a máquina não tiver o agente do Intune). A senha nunca vai para o log.
 
 .EXAMPLE
   .\New-LocalAdminUser.ps1
@@ -23,12 +26,17 @@
 .EXAMPLE
   .\New-LocalAdminUser.ps1 -AtualizarSenha
   # se o usuário já existir, troca também a senha
+
+.EXAMPLE
+  .\New-LocalAdminUser.ps1 -Desinstalar
+  # remove o usuário (só se tiver sido criado por este script)
 #>
 [CmdletBinding()]
 param(
     [string]$Usuario,          # opcional, substitui o valor da configuração
     [string]$Senha,            # opcional, substitui o valor da configuração
-    [switch]$AtualizarSenha    # troca a senha se o usuário já existir
+    [switch]$AtualizarSenha,   # troca a senha se o usuário já existir
+    [switch]$Desinstalar       # remove o usuário criado por este script
 )
 
 $ErrorActionPreference = "Stop"
@@ -49,7 +57,7 @@ function Get-AdminLocalConfig {
 
 # =====================================================================
 #  64 BITS
-#  Pacotes do SCCM podem abrir o PowerShell de 32 bits, que não tem o
+#  Intune (Win32) e pacotes do SCCM podem abrir o PowerShell de 32 bits, sem o
 #  módulo LocalAccounts. Nesse caso, roda de novo em 64 bits.
 # =====================================================================
 if ($env:PROCESSOR_ARCHITEW6432) {
@@ -57,6 +65,7 @@ if ($env:PROCESSOR_ARCHITEW6432) {
     if ($Usuario)        { $argumentos += "-Usuario", $Usuario }
     if ($Senha)          { $argumentos += "-Senha", $Senha }
     if ($AtualizarSenha) { $argumentos += "-AtualizarSenha" }
+    if ($Desinstalar)    { $argumentos += "-Desinstalar" }
     & "$env:WINDIR\SysNative\WindowsPowerShell\v1.0\powershell.exe" @argumentos
     exit $LASTEXITCODE
 }
@@ -64,11 +73,22 @@ if ($env:PROCESSOR_ARCHITEW6432) {
 # =====================================================================
 #  FUNÇÕES
 # =====================================================================
+function Write-Log {
+    param([Parameter(Mandatory)] [string]$Mensagem, [string]$Cor = "Gray")
+
+    Write-Host $Mensagem -ForegroundColor $Cor
+    $pasta = "$env:ProgramData\Microsoft\IntuneManagementExtension\Logs"
+    if (-not (Test-Path $pasta)) { $pasta = "$env:WINDIR\Temp" }
+    $linha = "{0}  {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $Mensagem
+    # Falha no log não pode derrubar a instalação
+    Add-Content -Path "$pasta\New-LocalAdminUser.log" -Value $linha -Encoding UTF8 -ErrorAction SilentlyContinue
+}
+
 function Test-Configuracao {
-    param([Parameter(Mandatory)] $Config)
+    param([Parameter(Mandatory)] $Config, [switch]$SemSenha)
 
     if (-not $Config.Usuario) { throw "Declare o nome do usuário em Get-AdminLocalConfig ou use -Usuario." }
-    if (-not $Config.Senha)   { throw "Declare a senha em Get-AdminLocalConfig ou use -Senha." }
+    if (-not $Config.Senha -and -not $SemSenha) { throw "Declare a senha em Get-AdminLocalConfig ou use -Senha." }
     if ($Config.Usuario.Length -gt 20) { throw "O nome do usuário passa de 20 caracteres." }
     if ($Config.Usuario -match '["/\\\[\]:;|=,+*?<>@]') { throw "O nome do usuário tem caractere inválido." }
 
@@ -94,19 +114,19 @@ function Set-UsuarioLocal {
             AccountNeverExpires  = $true
         }
         New-LocalUser @novo
-        Write-Host "Usuário '$($Config.Usuario)' criado." -ForegroundColor Green
+        Write-Log "Usuário '$($Config.Usuario)' criado." Green
         return
     }
 
     if ($AtualizarSenha) {
         $existente | Set-LocalUser -Password $senhaSegura
-        Write-Host "Usuário '$($Config.Usuario)' já existia: senha atualizada." -ForegroundColor Yellow
+        Write-Log "Usuário '$($Config.Usuario)' já existia: senha atualizada." Yellow
     }
     else {
-        Write-Host "Usuário '$($Config.Usuario)' já existe: senha mantida (use -AtualizarSenha para trocar)." -ForegroundColor Yellow
+        Write-Log "Usuário '$($Config.Usuario)' já existe: senha mantida (use -AtualizarSenha para trocar)." Yellow
     }
     if (-not $existente.Enabled) {
-        Write-Host "Atenção: a conta está desabilitada e continua assim." -ForegroundColor Yellow
+        Write-Log "Atenção: a conta está desabilitada e continua assim." Yellow
     }
     $existente
 }
@@ -118,12 +138,28 @@ function Add-AoGrupoAdministradores {
     $grupo = Get-LocalGroup -SID "S-1-5-32-544"
     try {
         Add-LocalGroupMember -SID "S-1-5-32-544" -Member $UsuarioLocal
-        Write-Host "Adicionado ao grupo '$($grupo.Name)'." -ForegroundColor Green
+        Write-Log "Adicionado ao grupo '$($grupo.Name)'." Green
     }
     catch {
         if ($_.FullyQualifiedErrorId -notlike "MemberExists*") { throw }
-        Write-Host "Já estava no grupo '$($grupo.Name)'." -ForegroundColor Yellow
+        Write-Log "Já estava no grupo '$($grupo.Name)'." Yellow
     }
+}
+
+function Remove-UsuarioLocal {
+    param([Parameter(Mandatory)] $Config)
+
+    $existente = Get-LocalUser | Where-Object { $_.Name -eq $Config.Usuario }
+    if (-not $existente) {
+        Write-Log "Usuário '$($Config.Usuario)' não existe: nada a remover." Yellow
+        return
+    }
+    # A descrição identifica as contas deste script e protege as que já existiam antes
+    if ($existente.Description -ne $Config.Descricao) {
+        throw "Usuário '$($Config.Usuario)' não foi criado por este script (descrição diferente). Nada foi removido."
+    }
+    $existente | Remove-LocalUser
+    Write-Log "Usuário '$($Config.Usuario)' removido." Green
 }
 
 # =====================================================================
@@ -134,12 +170,16 @@ try {
     if ($Usuario) { $config.Usuario = $Usuario }
     if ($Senha)   { $config.Senha   = $Senha }
 
-    Test-Configuracao -Config $config
+    Test-Configuracao -Config $config -SemSenha:$Desinstalar
+    if ($Desinstalar) {
+        Remove-UsuarioLocal -Config $config
+        exit 0
+    }
     $usuarioLocal = Set-UsuarioLocal -Config $config -AtualizarSenha:$AtualizarSenha
     Add-AoGrupoAdministradores -UsuarioLocal $usuarioLocal
     exit 0
 }
 catch {
-    Write-Host "ERRO: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Log "ERRO: $($_.Exception.Message)" Red
     exit 1
 }
