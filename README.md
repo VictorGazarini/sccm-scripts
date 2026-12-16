@@ -227,6 +227,9 @@ Não use `-Senha` no install command: o comando fica visível no portal e nos lo
 A desinstalação só remove a conta se a descrição dela for igual à `Descricao` do script,
 para não apagar um usuário que já existia. A pasta de perfil em `C:\Users` não é apagada.
 
+Para corrigir maiúsculas/minúsculas do nome, altere `Usuario` e `$Usuario` (detecção), gere um novo
+`.intunewin` e atualize os dois no mesmo app. A conta existente é renomeada, com a mesma senha e o mesmo perfil.
+
 A detecção não confere a senha: mudar a senha no pacote não atualiza quem já tem o app instalado.
 
 ### Segurança

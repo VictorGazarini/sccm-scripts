@@ -11,6 +11,7 @@
 
   Pode rodar mais de uma vez: se o usuário já existir, só garante que ele está no
   grupo de administradores. A senha dele só é trocada com -AtualizarSenha.
+  Se o nome só mudou em maiúsculas/minúsculas, a conta existente é renomeada.
 
   Código de saída: 0 = sucesso, 1 = erro.
   Log: New-LocalAdminUser.log, na pasta de logs do Intune (ou em C:\Windows\Temp
@@ -98,6 +99,27 @@ function Test-Configuracao {
     }
 }
 
+function Rename-UsuarioLocal {
+    param([Parameter(Mandatory)] $UsuarioLocal, [Parameter(Mandatory)] [string]$NovoNome)
+
+    # Mesma conta (mesmo SID): senha, grupos e perfil são mantidos
+    $sid    = $UsuarioLocal.SID
+    $antigo = $UsuarioLocal.Name
+    try { Rename-LocalUser -SID $sid -NewName $NovoNome } catch { }
+
+    # Se o Windows não aceitar a troca direta, passa por um nome temporário
+    if ((Get-LocalUser -SID $sid).Name -cne $NovoNome) {
+        Rename-LocalUser -SID $sid -NewName ("tmp" + (Get-Random -Minimum 100000 -Maximum 999999))
+        try { Rename-LocalUser -SID $sid -NewName $NovoNome }
+        catch {
+            Rename-LocalUser -SID $sid -NewName $antigo
+            throw
+        }
+    }
+    Write-Log "Usuário '$antigo' renomeado para '$NovoNome'." Green
+    Get-LocalUser -SID $sid
+}
+
 function Set-UsuarioLocal {
     param([Parameter(Mandatory)] $Config, [switch]$AtualizarSenha)
 
@@ -116,6 +138,11 @@ function Set-UsuarioLocal {
         New-LocalUser @novo
         Write-Log "Usuário '$($Config.Usuario)' criado." Green
         return
+    }
+
+    # -cne diferencia maiúsculas de minúsculas
+    if ($existente.Name -cne $Config.Usuario) {
+        $existente = Rename-UsuarioLocal -UsuarioLocal $existente -NovoNome $Config.Usuario
     }
 
     if ($AtualizarSenha) {
